@@ -311,7 +311,6 @@ def read_lf_data(
         else:
             print("sample_data does not have resolution attributes (res_dim1, res_dim2, res_dim3).")
 
-        
         # Make nifti in case of need for further inputs to other software 
         make_nifti(
             im,
