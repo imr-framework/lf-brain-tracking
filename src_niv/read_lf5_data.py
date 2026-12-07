@@ -228,25 +228,39 @@ def process_subject(subject='26184', fix_wrap = True, wrap_around = int(2), fov_
 
                         # save im in npy format
                         # np.save(f'./data/{subject}_{Visit_id}_{sub_folder}.npy', im)
+                        # Inspect ImageScanParams and adjust these keys to match its structure
+                        # Extract parameters (acquisition values assumed to be in microseconds)
+                        TR = float(ImageScanParams['repTime'])
+                        TE = float(ImageScanParams['echoTime'].rstrip('d')) / 1000
+                        ETL = ImageScanParams['etLength']
+                        BW = ImageScanParams['bandwidth']
 
-                        # num_slices = im.shape[2]
-                        # fig, axes = plt.subplots(2, 8, figsize=(20, 8))
-                        # fig.suptitle(f'All Axial Slices for {name}\n{subject}\n{Visit_id}\n3DTSE/{subf}', fontsize=16)
-                        # axes = axes.flatten()
 
-                        # for i in range(16):
-                        #     if i < num_slices:
-                        #         slice_img = np.flipud(np.abs(im[:, :, i]).T)
-                        #         axes[i].imshow(slice_img, cmap='gray')
-                        #         axes[i].set_title(f'Slice {i + 1}')
-                        #         axes[i].axis('off')
-                        #     else:
-                        #         axes[i].axis('off')
+                        num_slices = im.shape[2]
+                        fig, axes = plt.subplots(2, 8, figsize=(20, 8))
+                        fig.suptitle(
+                            f'All Axial Slices for {name}\n'
+                            f'{subject}\n'
+                            f'{Visit_id}\n'
+                            f'3DTSE/{subf}\n'
+                            f'TR: {TR} ms | TE: {TE} ms | ETL: {ETL} | BW: {BW} kHz',
+                            fontsize=14
+                        )
+                        axes = axes.flatten()
 
-                        # plt.tight_layout()
-                        # plt.savefig(f'Figures/{subject}/{fig_name}')
-                        # plt.show()
-                        # plt.close()
+                        for i in range(16):
+                            if i < num_slices:
+                                slice_img = np.flipud(np.abs(im[:, :, i]).T)
+                                axes[i].imshow(slice_img, cmap='gray')
+                                axes[i].set_title(f'Slice {i + 1}')
+                                axes[i].axis('off')
+                            else:
+                                axes[i].axis('off')
+
+                        plt.tight_layout()
+                        plt.savefig(f'Figures/{subject}/{fig_name}')
+                        plt.show()
+                        plt.close()
 
     return lf_dataset
 

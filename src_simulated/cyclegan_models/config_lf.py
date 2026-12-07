@@ -9,6 +9,7 @@ from functools import partial
 import os
 
 class CycleGANConfig:
+    
     # Data paths
     path_lf = "niv_raw_data/Nipah_IRF_data/Low_field_data_DA/LFMRI_DATA_T2W"
 
@@ -18,6 +19,9 @@ class CycleGANConfig:
     path_lf_subject = "niv_raw_data/Nipah_IRF_data/Low_field_data_DA/LFMRI_DATA_T1W"
 
     path_lf_test = "niv_raw_data/Nipah_IRF_data/Low_field_data_DA/LFMRI_DA_data_all_1"
+
+    # Check for the subject
+    path_lf_test_subject = "niv_raw_data/Nipah_IRF_data/Low_field_data_DA/59081"
 
     # Image parameters
     BATCH_SIZE = 1
