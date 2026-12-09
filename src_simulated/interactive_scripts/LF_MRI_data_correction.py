@@ -193,3 +193,4 @@ for i in range(70):
         s.clim = [0, np.abs(1.5 * np.max(np.abs(nifti_img_saved.get_fdata())))]
         s.cmap = 'gray'
         s.show()
+        

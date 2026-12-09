@@ -1938,7 +1938,7 @@ np.savez(
 print("Saved: training_HF_reference.npz")
 
 # Path to Domain B NIfTI files
-path_B = "niv_raw_data/Nipah_IRF_data/Retro_data/test"
+path_B = "niv_raw_data/HF_data/59081"
 substring_B = ""
 
 genB = DomainBGenerator(
@@ -2005,10 +2005,10 @@ if not os.path.exists(output_dir_enhance):
 # For T1w, file 000400.keras, for T2w, file 000500.keras
 
 model_files = {
-    'g_A2B': os.path.join(model_path_da, 'g_AtoB_000500.keras'),
-    'g_B2A': os.path.join(model_path_da, 'g_BtoA_000500.keras'),
-    'd_A': os.path.join(model_path_da, 'd_A_000500.keras'),
-    'd_B': os.path.join(model_path_da, 'd_B_000500.keras')
+    'g_A2B': os.path.join(model_path_da, 'g_AtoB_000400.keras'),
+    'g_B2A': os.path.join(model_path_da, 'g_BtoA_000400.keras'),
+    'd_A': os.path.join(model_path_da, 'd_A_000400.keras'),
+    'd_B': os.path.join(model_path_da, 'd_B_000400.keras')
 }
 
 if all(os.path.exists(f) for f in model_files.values()):
@@ -2083,8 +2083,8 @@ for (volA, ctxA, fileA), (volB, ctxB, fileB, new_affineB, new_headerB, crop_info
     print("Orientation:", nib.aff2axcodes(new_affineB))
 
     volB = np.squeeze(volB)
-    visualize_slice_range(volB, start_slice=11, end_slice=20)
+    # visualize_slice_range(volB, start_slice=11, end_slice=20)
     visualize_comparison(volB, synth_lf, Synth_hf, pred3=pred1, name=fileB, output_dir=output_dir_synth_lf, affine=new_affineB, header=new_headerB)
-    visualize_comparison(synth_lf, volB, Synth_hf, pred3=pred1, name=fileB, output_dir=output_dir_hf, affine=new_affineB, header=new_headerB)
-    visualize_comparison(volB, Synth_hf, synth_lf, pred3=pred1, name=fileB, output_dir=output_dir_synth_hf, affine=new_affineB, header=new_headerB)
-    visualize_comparison(volB, pred1, synth_lf, pred3=pred1, name=fileB, output_dir=output_dir_enhance, affine=new_affineB, header=new_headerB)
+    # visualize_comparison(synth_lf, volB, Synth_hf, pred3=pred1, name=fileB, output_dir=output_dir_hf, affine=new_affineB, header=new_headerB)
+    # visualize_comparison(volB, Synth_hf, synth_lf, pred3=pred1, name=fileB, output_dir=output_dir_synth_hf, affine=new_affineB, header=new_headerB)
+    # visualize_comparison(volB, pred1, synth_lf, pred3=pred1, name=fileB, output_dir=output_dir_enhance, affine=new_affineB, header=new_headerB)
