@@ -5,6 +5,7 @@ __pycache__/
 
 # Directories
 Data/
+ULF_R21_pipeline/*
 
 # C extensions
 *.so
@@ -167,3 +168,6 @@ cython_debug/
 *.swp
 nnUNet_translation/
 nnUNet_translation1/
+
+data_r21/*
+data/*
