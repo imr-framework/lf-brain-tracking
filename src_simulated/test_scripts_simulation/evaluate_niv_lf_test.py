@@ -14,8 +14,8 @@ from datetime import datetime
 import time
 import pydicom
 from glob import glob
-import LFsim.keaDataProcessing as keaProc
-from LFsim.utils_sim import *
+# import LFsim.keaDataProcessing as keaProc
+# from LFsim.utils_sim import *
 import os
 from read_kea3d import kea3d
 

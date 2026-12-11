@@ -23,7 +23,7 @@ import tensorflow as tf
 import pydicom
 import numpy as np
 import matplotlib
-matplotlib.use('TkAgg')  # or 'Qt5Agg' depending on what's installed
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import ants
 import nibabel as nib
@@ -48,18 +48,33 @@ subjects1 = ['26184','30366','59081', '35528', '35547', '59228','59877']
 
 # Define the path to the IRF_3T folder (High Field Data)
 nhp_base_path = 'niv_raw_data/71E-2_All_MR_Not_Anonymized'
-day_idx = 1
+day_idx = 1,2
 visualize = False
 visualize_pairs = False
 padding = False
 register2_hf = True
 augmentation = True
 
+
+def normalize_to_unit_range(volume):
+    """Keep train and validation tensors in the same [0, 1] contract."""
+    volume = np.asarray(volume, dtype=np.float32)
+    volume_min = float(np.min(volume))
+    volume_max = float(np.max(volume))
+    if volume_max - volume_min > 1e-6:
+        volume = (volume - volume_min) / (volume_max - volume_min)
+    else:
+        volume = np.zeros_like(volume, dtype=np.float32)
+    return np.clip(volume, 0.0, 1.0).astype(np.float32)
+
 # Training parameters
 steps_per_epoch = 40
-epochs = 500
-batch_size = 2
-
+epochs = 100
+batch_size = 4
+# Calling the residual_srr_unet model
+model_type = 'residual_srr_unet5_subjects_100_d1_3'
+model_case = 'single_encoder_unet'
+model_ = residual_srr_unet
 # Training data
 
 lf_input_volume_combined = []
@@ -98,9 +113,9 @@ for subject in subjects1:
             )
         
         # ----- Final Volume Preparation -----
-        lf_input_volume = resampled_volume_lf_be_norm.astype(np.float32)
-        hf_input_volume = resampled_volume_hf_norm.astype(np.float32)
-        hf_target_volume = resampled_volume_hf_norm.astype(np.float32)
+        lf_input_volume = normalize_to_unit_range(resampled_volume_lf_be_norm)
+        hf_input_volume = normalize_to_unit_range(resampled_volume_hf_norm)
+        hf_target_volume = normalize_to_unit_range(resampled_volume_hf_norm)
 
         # Slice selection
         lf_input_volume = lf_input_volume[0:32, :, :]
@@ -123,10 +138,18 @@ hf_target_volume_combined = np.stack(hf_target_volume_combined)
 print("LF Input shape:", lf_input_volume_combined.shape)
 print("HF Input shape:", hf_input_volume_combined.shape)
 print("HF volume shape:", hf_target_volume_combined.shape)
+print(
+    "Training intensity ranges:",
+    f"LF [{lf_input_volume_combined.min():.6f}, {lf_input_volume_combined.max():.6f}], "
+    f"HF [{hf_target_volume_combined.min():.6f}, {hf_target_volume_combined.max():.6f}]"
+)
 
 # Validation data
 print('-----------------------------\n\nLoading validation data .................................-----------------')
 subjects_val = ['30366']
+lf_input_volume_val_combined = []
+hf_input_volume_val_combined = []
+hf_target_volume_val_combined = []
 for subject_v in subjects_val:
     for day_idx in [2]:  # Assuming 0 = Day 1, 1 = Day 2
         print(f"\n=============================== Processing subject: {subject_v}, Day: {day_idx + 1} ===============================")
@@ -161,9 +184,9 @@ for subject_v in subjects_val:
             )
         
         # ----- Final Volume Preparation -----
-        lf_input_volume_val = resampled_volume_lf_be_norm.astype(np.float32)
-        hf_input_volume_val = resampled_volume_hf_norm.astype(np.float32)
-        hf_target_volume_val = resampled_volume_hf_norm.astype(np.float32)
+        lf_input_volume_val = normalize_to_unit_range(resampled_volume_lf_be_norm)
+        hf_input_volume_val = normalize_to_unit_range(resampled_volume_hf_norm)
+        hf_target_volume_val = normalize_to_unit_range(resampled_volume_hf_norm)
         
         # Slice selection
         lf_input_volume_val = lf_input_volume_val[0:32, :, :]
@@ -172,13 +195,24 @@ for subject_v in subjects_val:
         print("LF Input shape:", lf_input_volume_val.shape)
         print("HF Input shape:", hf_input_volume_val.shape)
         print("HF volume shape:", hf_target_volume_val.shape)
+        print(
+            "Validation intensity ranges:",
+            f"LF [{lf_input_volume_val.min():.6f}, {lf_input_volume_val.max():.6f}], "
+            f"HF [{hf_target_volume_val.min():.6f}, {hf_target_volume_val.max():.6f}]"
+        )
+        lf_input_volume_val_combined.append(lf_input_volume_val)
+        hf_input_volume_val_combined.append(hf_input_volume_val)
+        hf_target_volume_val_combined.append(hf_target_volume_val)
 
-# Calling the residual_srr_unet model
-model_type = 'residual_srr_unet5_subjects_500_d1_3'
-model_case = 'single_encoder_unet'
-model_ = residual_srr_unet
+lf_input_volume_val_combined = np.stack(lf_input_volume_val_combined)
+hf_input_volume_val_combined = np.stack(hf_input_volume_val_combined)
+hf_target_volume_val_combined = np.stack(hf_target_volume_val_combined)
+
+
+training_subject_label = "multiple_" + "_".join(subjects1)
+training_day_label = 1
 
 train(lf_input_volume_combined, hf_input_volume_combined, hf_target_volume_combined,
-      lf_input_volume_val,hf_input_volume_val,hf_target_volume_val, model_type, 
-      model_case, model_, subject,day_idx, steps_per_epoch=steps_per_epoch, 
+      lf_input_volume_val_combined,hf_input_volume_val_combined,hf_target_volume_val_combined, model_type,
+      model_case, model_, training_subject_label, training_day_label, steps_per_epoch=steps_per_epoch,
       epochs=epochs, batch_size=batch_size, visualize_pairs=visualize_pairs)

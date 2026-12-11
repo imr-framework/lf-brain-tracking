@@ -859,12 +859,11 @@ for volA, ctxA, save_file in genA:
     break
 
 # Path for the second stage model (SRR or enhancement)
-model_name = 'residual_srr_unet_l2_ssim_edge'
-# folder_path = "niv_results/outputs_src_simulated/Output_patch_noise"
-folder_path = "niv_results/outputs_src_simulated_context/enhancement"
+model_name = 'residual_srr_unet_l2_edge_gram_matrix_loss_l2_ssim_edge'
+folder_path = "niv_results/outputs_src_simulated/enhancement"
 
 # path for the domain adaptation CycleGAN model
-model_path_da = "niv_results/outputs_src_simulated_context/cyclegan_lfmri20t2w_2_lfsimulated_context_1000_t2w_2"
+model_path_da = "niv_results/outputs_src_cyclegan_context/cyclegan_lfmri20t1w_lfsimulated_context_500_v1"
 
 # Path for saving the generated volumes from domain adaptation step
 # Path for saving the generated volumes from domain adaptation step
@@ -876,7 +875,7 @@ output_dir = output_dir_denoise
 # Resume from latest checkpoints if available
 
 model_files = {
-    'g_A2B': os.path.join(model_path_da, 'g_AtoB_000800.keras'),  # 400 for other one; 700; 800, (900 better) but eyes problem for second
+    'g_A2B': os.path.join(model_path_da, 'g_AtoB_000500.keras'),
     'g_B2A': os.path.join(model_path_da, 'g_BtoA_000500.keras'),
     'd_A': os.path.join(model_path_da, 'd_A_000500.keras'),
     'd_B': os.path.join(model_path_da, 'd_B_000500.keras')
@@ -943,4 +942,3 @@ for volA, ctxA, save_file in genA:
     # visualize_volume_all_slices(volA, name="volA", axis=2, cols=6)
     # visualize_volume_all_slices(fake_vol, name="pred1", axis=2, cols=6, vmin=-1, vmax=1)
     # visualize_volume_all_slices(pred1, name="pred1", axis=2, cols=6, vmin=-1, vmax=1)
-    

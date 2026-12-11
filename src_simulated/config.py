@@ -11,7 +11,7 @@ class Config:
     data_folder = "niv_raw_data/data_sim_check/59228_D43_9/train_test/"
     # subjects = ["30366", "35528", "34507", "35547", "59228", "59877", "59233"]
     subjects = ['30366', '34507', '35547', '35528', '59233', '59877', '59175']
-    train_day = [1,2,3,4]
+    train_day = [1, 2, 3, 4]
     val_day = [5]
     test_days = [5]
 
@@ -31,7 +31,7 @@ class Config:
     input_shape = (64,64,32,1)
     batch_size = 32
     steps_per_epoch = 32
-    epochs = 500
+    epochs = 100
     learning_rate = 0.001
     loss_type_denoise = "l2_ssim_edge"
 

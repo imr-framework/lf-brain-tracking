@@ -12,5 +12,6 @@
     ],
     "editor.inlayHints.fontSize": 24,
     "screencastMode.fontSize": 32,
-    "editor.suggestFontSize": 24
+    "editor.suggestFontSize": 24,
+    "python-envs.defaultEnvManager": "ms-python.python:venv"
 }

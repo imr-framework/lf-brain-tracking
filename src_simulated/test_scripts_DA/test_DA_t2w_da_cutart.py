@@ -274,8 +274,7 @@ def visualize_comparison(
     plt.tight_layout()
     #save figure
     plt.savefig(os.path.join(output_dir, f"{name}.png"))
-    # plt.show()
-
+    plt.show()
 
     # Save NIfTI
     if save_nifti:
@@ -571,7 +570,7 @@ class DomainAGenerator:
                 # Rotate 90 degrees k times along the in-plane axes (0,1)
                 # You can change k to random 0-3 for random rotation
                 vol = np.rot90(vol, k=1, axes=(0, 1))
-            base_params_path = 'niv_raw_data/Nipah_IRF_data/LFMRI_DATA_IRF_ALL_PARAMS'
+            base_params_path = 'niv_raw_data/Nipah_IRF_data/LFMRI_DATA_IRF_ALL_PARAMS_1'
             ctx = self._create_context(base_params_path, fpath=fpath, default_context=False)
             ctx = self.scaler.transform(ctx)
             save_file = os.path.basename(fpath)
@@ -1210,17 +1209,17 @@ for volA, ctxA, save_file in genA:
     print("Domain A context values:", ctxA)
     
 
-    # #Need to perform cut-art experiment on volA; read volume and perform cut-art on it. Then feed into generator for domain adaptation.
-    # volA_cut = cut_middle_hole(
-    #     volA,
-    #     slice_numbers=[10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25],
-    #     hole_size=(15, 15),
-    #     shift_row=0,
-    #     shift_col=0,
-    #     fill_type="zero"
-    # )
+    # Need to perform cut-art experiment on volA; read volume and perform cut-art on it. Then feed into generator for domain adaptation.
+    volA_cut = cut_middle_hole(
+        volA,
+        slice_numbers=[10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25],
+        hole_size=(15, 15),
+        shift_row=0,
+        shift_col=0,
+        fill_type="zero"
+    )
 
-    # volA = volA_cut  # Use the cut-art volume for further processing
+    volA = volA_cut  # Use the cut-art volume for further processing
 
     volA = np.expand_dims(volA, axis=0)  # (1, H, W, D)
     print("Final LF input shape after cut-art:", volA.shape)

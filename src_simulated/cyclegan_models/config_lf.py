@@ -15,13 +15,14 @@ class CycleGANConfig:
 
     path_lf_t1w = "niv_raw_data/Nipah_IRF_data/Low_field_data_DA/LFMRI_DATA_T1W"
     path_lf_t2w = "niv_raw_data/Nipah_IRF_data/Low_field_data_DA/LFMRI_DATA_T2W"
-    path_lf_all = "niv_raw_data/Nipah_IRF_data/Low_field_data_DA/LFMRI_DATA_ALL"
+    path_lf_all = "niv_raw_data/Nipah_IRF_data/Low_field_data_DA/LFMRI_DATA_all"
     path_lf_subject = "niv_raw_data/Nipah_IRF_data/Low_field_data_DA/LFMRI_DATA_T1W"
 
     path_lf_test = "niv_raw_data/Nipah_IRF_data/Low_field_data_DA/LFMRI_DA_data_all_1"
 
     # Check for the subject
     path_lf_test_subject = "niv_raw_data/Nipah_IRF_data/Low_field_data_DA/59081"
+    path_lf_test_lesion = "niv_raw_data/Nipah_IRF_data/Low_field_data_DA/59081"
 
     # Image parameters
     BATCH_SIZE = 1

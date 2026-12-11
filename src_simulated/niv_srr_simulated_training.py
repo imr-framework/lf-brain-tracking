@@ -1,7 +1,14 @@
+# ./.venv/bin/python src_simulated/niv_srr_simulated_training.py \
+#   --epochs 400 \
+#   --steps-per-epoch 32 \
+#   --batch-size 32 \
+#   --output-dir niv_results/outputs_src_simulated/enhancement
+
 import sys
 sys.path.insert(0, './')
 
 import os
+import argparse
 import numpy as np
 import matplotlib.pyplot as plt
 import random
@@ -34,10 +41,10 @@ from src_simulated.config import config
 
 print(config.model_name)
 
-data_folder = "Data/data_sim_check/35528simulated_LF/train_test"
-subjects = ["26184", "30366", "35528","34507", "35547", "59228", "59877","59233"]
-train_day = 1
-val_day = 2
+data_folder = "niv_raw_data/data_sim_check/59228_D43_9/train_test"
+subjects = ["30366", "35528","34507", "35547", "59877","59233"]
+train_day = [1,2,3,4]
+val_day = 5
 test_days = [3, 4, 5]
 model_type = residual_srr_unet
 model_name = "residual_srr_unet"
@@ -308,8 +315,16 @@ def compile_model(model, lr=0.001, loss_type='l1_l2_ssim'):
         loss_fn = l1_ssim_loss
     elif loss_type == 'mse_ssim_edge':
         loss_fn = mse_ssim_edge_loss
+    elif loss_type == 'l2_ssim_edge':
+        loss_fn = l2_ssim_edge_loss
+    elif loss_type == 'l1_l2_ssim_edge':
+        loss_fn = l1_l2_ssim_edge_loss
     else:
-        raise ValueError("❌ Invalid loss_type. Choose from: ['l1', 'l2', 'ssim', 'l1_ssim', 'l2_ssim', 'l1_l2_ssim', 'mse_ssim_edge'].")
+        raise ValueError(
+            "❌ Invalid loss_type. Choose from: ['l1', 'l2', 'ssim', 'l1_ssim', "
+            "'l2_ssim', 'l1_l2_ssim', 'l2_ssim_edge', 'l1_l2_ssim_edge', "
+            "'mse_ssim_edge']. "
+        )
 
     # --- Compile ---
     model.compile(
@@ -770,16 +785,27 @@ checkpoint    Display corresponding slices from four 3D volumes in a grid for co
 # MAIN EXECUTION
 # -----------------------------
 if __name__ == "__main__":
-    
-    # Load data
-    # 🎯 Define selected combinations (denoise → retrain)
-        # "l1_l2_ssim"
-    selected_combinations = [
-        ("l1_l2_ssim", "mse_ssim_edge"),
-        ("l2_ssim", "mse_ssim_edge"),
-        ("l1_l2_ssim", "l2_ssim"),
-        ("l2_ssim", "l2_ssim")
-        ]
+    parser = argparse.ArgumentParser(description="Train the simulated LF-to-HF model")
+    parser.add_argument("--epochs", type=int, default=config.epochs)
+    parser.add_argument("--steps-per-epoch", type=int, default=config.steps_per_epoch)
+    parser.add_argument("--batch-size", type=int, default=config.batch_size)
+    parser.add_argument("--loss-denoise", default=config.loss_type_denoise)
+    parser.add_argument("--data-folder", default=config.data_folder)
+    parser.add_argument("--output-dir", default=config.output_path)
+    parser.add_argument("--subjects", nargs="+", default=config.subjects)
+    parser.add_argument("--model-name", default="residual_srr_unet")
+    args = parser.parse_args()
+
+    data_folder = args.data_folder
+    config.output_path = args.output_dir
+    config.epochs = args.epochs
+    config.steps_per_epoch = args.steps_per_epoch
+    config.batch_size = args.batch_size
+    config.loss_type_denoise = args.loss_denoise
+    config.subjects = args.subjects
+    os.makedirs(config.output_path, exist_ok=True)
+
+    selected_combinations = [(config.loss_type_denoise, config.retrain_loss_type)]
     
     # 🌀 Iterate over chosen combinations
     for loss_denoise, loss_retrain in selected_combinations:
@@ -791,7 +817,7 @@ if __name__ == "__main__":
         import tensorflow as tf
         tf.keras.backend.clear_session()
         # Combine dynamically
-        config.model_name = f"{model_name}_{config.loss_type_denoise}_{config.retrain_loss_type}"
+        config.model_name = f"{args.model_name}_{config.loss_type_denoise}"
         config.checkpoint_path = os.path.join(config.output_path, f"{config.model_name}_checkpoint.keras")
         config.refined_model_name = f"{config.model_name}_retrained"
         print("------------------------------------------------------\n")
@@ -805,8 +831,8 @@ if __name__ == "__main__":
         print("------------------------------------------------------\n")
 
         # Load Data
-        X_train, y_train = load_data_for_days(config.subjects, [config.train_day])
-        X_val, y_val     = load_data_for_days(config.subjects, [config.val_day])
+        X_train, y_train = load_data_for_days(config.subjects, config.train_day)
+        X_val, y_val     = load_data_for_days(config.subjects, config.val_day)
         X_test, y_test   = load_data_for_days(config.subjects, config.test_days)
 
         X_train, y_train = normalize_dataset(X_train, y_train)
@@ -827,22 +853,22 @@ if __name__ == "__main__":
 
         # Save into .npy files seperately
         
-        # # Train model
-        # trained_model, history = run_training(
-        #     lf_train=X_train,
-        #     hf_train=y_train,
-        #     lf_val=X_val,
-        #     hf_val=y_val,
-        #     output_path=config.output_path,
-        #     model_type=residual_srr_unet,
-        #     model_name=config.model_name,
-        #     loss_type=config.loss_type_denoise,
-        #     patch_xy=config.patch_xy,
-        #     patch_z=config.patch_z,
-        #     batch_size=config.batch_size,
-        #     steps_per_epoch=config.steps_per_epoch,
-        #     epochs=config.epochs
-        # )
+        # Train model
+        trained_model, history = run_training(
+            lf_train=X_train,
+            hf_train=y_train,
+            lf_val=X_val,
+            hf_val=y_val,
+            output_path=config.output_path,
+            model_type=residual_srr_unet,
+            model_name=config.model_name,
+            loss_type=config.loss_type_denoise,
+            patch_xy=config.patch_xy,
+            patch_z=config.patch_z,
+            batch_size=config.batch_size,
+            steps_per_epoch=config.steps_per_epoch,
+            epochs=config.epochs
+        )
 
         # # Refinement (2nd pass)
         # refined_model, history, lf_train_refined, lf_val_refined = run_retraining(

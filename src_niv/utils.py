@@ -293,6 +293,10 @@ def srr_generator(lf_vol, hf_vol, batch_size=2, patch_z=32, patch_xy=128, augmen
             if len(batch_lf) == batch_size:
                 batch_lf_out = np.stack(batch_lf, axis=0)[..., np.newaxis]  # (B, Z, X, Y, 1)
                 batch_hf_out = np.stack(batch_hf, axis=0)[..., np.newaxis]  # (B, Z, X, Y, 1)
+                # Augmentation can add noise or scale intensity. Clip it back to the
+                # same [0, 1] contract used by normalize_volume().
+                batch_lf_out = np.clip(batch_lf_out, 0.0, 1.0).astype(np.float32)
+                batch_hf_out = np.clip(batch_hf_out, 0.0, 1.0).astype(np.float32)
                 yield batch_lf_out, batch_hf_out
                 batch_lf, batch_hf = [], []
 

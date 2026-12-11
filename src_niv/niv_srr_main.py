@@ -45,7 +45,7 @@ import tensorflow as tf
 import pydicom
 import numpy as np
 import matplotlib
-matplotlib.use('tkagg')  # or 'Qt5Agg' depending on what's installed
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 from tensorflow.keras import layers, models, Input

@@ -7,8 +7,8 @@ import os
 from skimage import exposure, restoration
 import sys
 import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-matplotlib.use('TkAgg')  # or 'Qt5Agg' depending on what's installed
 sys.path.insert(0, './')  # Adjust the path as necessary to import from src_niv
 from src_niv.prep_data import data_ops
 sys.path.append('./data_read_code')

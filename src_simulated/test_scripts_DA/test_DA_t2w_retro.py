@@ -97,9 +97,7 @@ sys.path.insert(0, './data_read_code')
 # ------------------------------------------------------------
 # Project-Specific Imports
 # ------------------------------------------------------------
-from src_simulated.test_scripts_simulation.evaluate_niv_lf_test import evaluate_model, predict_volume
 from src_niv.metrics import psnr, ssim, mse, composite_loss
-from src_niv.utils import visualize_pair
 
 from src_simulated.cyclegan_models.config_lf import config_lf
 from src_simulated.cyclegan_models.losses_cyclegan import *
@@ -1108,7 +1106,7 @@ def crop_or_pad_2d(vol, target_h, target_w):
         "dst_h_start": h_start,
         "dst_w_start": w_start,
         "src_h_start": src_h_start,
-        "src_w_start": src_w_start,
+        "src_w_start": w_start,
         "copy_h": h_end,
         "copy_w": w_end,
     }
@@ -2048,7 +2046,7 @@ for (volA, ctxA, fileA), (volB, ctxB, fileB, new_affineB, new_headerB, crop_info
         batch_size=1
     )
 
-    # add o asix to fake_vol to make it (1,H,W,D) for evaluation
+    # add o asix to fake_vol_1 to make it (1,H,W,D) for evaluation
     fake_vol_1 = np.expand_dims(Synth_hf, axis=0)
     #check in max and min of fake_vol_1 and if max > 1 then normalize in range 0 to 1
 
