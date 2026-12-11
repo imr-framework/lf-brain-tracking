@@ -67,6 +67,7 @@ import pydicom
 # ------------------------------------------------------------
 import cv2
 from skimage.morphology import ball
+from skimage.metrics import peak_signal_noise_ratio, structural_similarity, mean_squared_error
 from keras.preprocessing.image import img_to_array, load_img
 
 # ------------------------------------------------------------
@@ -2003,18 +2004,24 @@ genB = DomainBGenerator(
 # Output folders for fixed-epoch run.
 FORCED_EPOCH = 400
 USE_CONSTANT_PARAMS = True
-run_tag = (
-    f"epoch_{FORCED_EPOCH}_constant_params"
-    if USE_CONSTANT_PARAMS
-    else f"epoch_{FORCED_EPOCH}"
-)
+run_tag = f"epoch_{FORCED_EPOCH}_constant_params_final"
 output_root = os.path.join("niv_results/evaluate_prospective_synthNiV_hf", run_tag)
 output_dir_hf = os.path.join(output_root, "hf")
 output_dir_synth_lf = os.path.join(output_root, "synthetic_lf")
 output_dir_synth_hf = os.path.join(output_root, "synthetic_hf")
+output_dir_recon_lf = os.path.join(output_root, "reconstructed_lf")
+output_dir_recon_hf = os.path.join(output_root, "reconstructed_hf")
 metrics_subject_root = os.path.join(output_root, "metrics_by_subject")
 
-for _d in [output_root, output_dir_hf, output_dir_synth_lf, output_dir_synth_hf, metrics_subject_root]:
+for _d in [
+    output_root,
+    output_dir_hf,
+    output_dir_synth_lf,
+    output_dir_synth_hf,
+    output_dir_recon_lf,
+    output_dir_recon_hf,
+    metrics_subject_root,
+]:
     os.makedirs(_d, exist_ok=True)
 
 # If constant parameter mode is enabled, force a fixed Domain-A context.
@@ -2042,6 +2049,39 @@ def compute_roundtrip_metrics(gt_vol, pred_vol):
     psnr_val = float(psnr(gt_t, pred_t).numpy())
     ssim_val = float(ssim(gt_t, pred_t).numpy())
     return psnr_val, ssim_val
+
+
+def compute_extended_metrics(gt_vol, pred_vol):
+    gt = np.asarray(gt_vol, dtype=np.float32)
+    pred = np.asarray(pred_vol, dtype=np.float32)
+    data_range = float(np.ptp(gt))
+    if data_range <= 0:
+        data_range = 1.0
+
+    difference = pred - gt
+    mse_value = float(mean_squared_error(gt, pred))
+    mae_value = float(np.mean(np.abs(difference)))
+    rmse_value = float(np.sqrt(mse_value))
+    gt_flat = gt.ravel()
+    pred_flat = pred.ravel()
+    ncc_value = (
+        float(np.corrcoef(gt_flat, pred_flat)[0, 1])
+        if np.std(gt_flat) > 0 and np.std(pred_flat) > 0
+        else 0.0
+    )
+    return {
+        "PSNR": float(peak_signal_noise_ratio(gt, pred, data_range=data_range)),
+        "SSIM": float(structural_similarity(
+            gt,
+            pred,
+            data_range=data_range,
+            win_size=7 if min(gt.shape) >= 7 else 3,
+        )),
+        "MSE": mse_value,
+        "MAE": mae_value,
+        "RMSE": rmse_value,
+        "NCC": ncc_value,
+    }
 
 
 def extract_subject_id(filename):
@@ -2235,6 +2275,10 @@ synth_lf_by_subject = {}
 all_real_hf = []
 all_synth_hf = []
 all_synth_lf = []
+all_recon_lf = []
+all_recon_hf = []
+recon_lf_by_subject = {}
+recon_hf_by_subject = {}
 
 for idx in range(n_eval):
     volB, ctxB, fileB, new_affineB, new_headerB, crop_infoB = genB[idx]
@@ -2245,7 +2289,15 @@ for idx in range(n_eval):
     subject_hf_dir = os.path.join(output_dir_hf, subject_id)
     subject_lf_dir = os.path.join(output_dir_synth_lf, subject_id)
     subject_shf_dir = os.path.join(output_dir_synth_hf, subject_id)
-    for _d in [subject_hf_dir, subject_lf_dir, subject_shf_dir]:
+    subject_recon_lf_dir = os.path.join(output_dir_recon_lf, subject_id)
+    subject_recon_hf_dir = os.path.join(output_dir_recon_hf, subject_id)
+    for _d in [
+        subject_hf_dir,
+        subject_lf_dir,
+        subject_shf_dir,
+        subject_recon_lf_dir,
+        subject_recon_hf_dir,
+    ]:
         os.makedirs(_d, exist_ok=True)
 
     volB_batch = np.expand_dims(volB, axis=0)
@@ -2272,6 +2324,27 @@ for idx in range(n_eval):
 
     psnr_hf_synth_hf, ssim_hf_synth_hf = compute_roundtrip_metrics(volB, synth_hf)
     psnr_hf_synth_lf, ssim_hf_synth_lf = compute_roundtrip_metrics(volB, synth_lf)
+
+    # A -> B -> A: synthLF -> synthHF -> reconstructed synthLF.
+    _, recon_hf, _ = evaluate_one_subject_volume(
+        g_model_AtoB,
+        synth_lf,
+        ctxB,
+        batch_size=1,
+    )
+    _, recon_lf, _ = evaluate_one_subject_volume(
+        g_model_BtoA,
+        recon_hf,
+        ctxA,
+        batch_size=1,
+    )
+    if recon_hf.max() > 1:
+        recon_hf = recon_hf / np.max(recon_hf)
+
+    hf_vs_synth_hf = compute_extended_metrics(volB, synth_hf)
+    hf_vs_synth_lf = compute_extended_metrics(volB, synth_lf)
+    synth_lf_vs_recon_lf = compute_extended_metrics(synth_lf, recon_lf)
+    synth_hf_vs_recon_hf = compute_extended_metrics(synth_hf, recon_hf)
     print(
         f"[METRIC] {fileB}: "
         f"HF-vs-synthHF PSNR={psnr_hf_synth_hf:.3f}, SSIM={ssim_hf_synth_hf:.4f}; "
@@ -2281,6 +2354,8 @@ for idx in range(n_eval):
     volB_save = undo_preprocessing(np.squeeze(volB_batch), crop_infoB, rotate=True)
     synth_lf_save = undo_preprocessing(synth_lf, crop_infoB, rotate=True)
     synth_hf_save = undo_preprocessing(synth_hf, crop_infoB, rotate=True)
+    recon_lf_save = undo_preprocessing(recon_lf, crop_infoB, rotate=True)
+    recon_hf_save = undo_preprocessing(recon_hf, crop_infoB, rotate=True)
 
     print("Domain B affine:")
     print(new_affineB)
@@ -2312,12 +2387,32 @@ for idx in range(n_eval):
         header=new_headerB,
     )
 
+    save_nifti_and_quick_png(
+        vol=recon_lf_save,
+        name=fileB,
+        output_dir=subject_recon_lf_dir,
+        affine=new_affineB,
+        header=new_headerB,
+    )
+
+    save_nifti_and_quick_png(
+        vol=recon_hf_save,
+        name=fileB,
+        output_dir=subject_recon_hf_dir,
+        affine=new_affineB,
+        header=new_headerB,
+    )
+
     real_hf_by_subject.setdefault(subject_id, []).append(volB_save)
     synth_hf_by_subject.setdefault(subject_id, []).append(synth_hf_save)
     synth_lf_by_subject.setdefault(subject_id, []).append(synth_lf_save)
+    recon_lf_by_subject.setdefault(subject_id, []).append(recon_lf_save)
+    recon_hf_by_subject.setdefault(subject_id, []).append(recon_hf_save)
     all_real_hf.append(volB_save)
     all_synth_hf.append(synth_hf_save)
     all_synth_lf.append(synth_lf_save)
+    all_recon_lf.append(recon_lf_save)
+    all_recon_hf.append(recon_hf_save)
 
     all_metrics.append({
         "file": fileB,
@@ -2328,6 +2423,10 @@ for idx in range(n_eval):
         "ssim_hf_vs_synth_hf": ssim_hf_synth_hf,
         "psnr_hf_vs_synth_lf": psnr_hf_synth_lf,
         "ssim_hf_vs_synth_lf": ssim_hf_synth_lf,
+        **{f"{key}_hf_vs_synth_hf": value for key, value in hf_vs_synth_hf.items()},
+        **{f"{key}_hf_vs_synth_lf": value for key, value in hf_vs_synth_lf.items()},
+        **{f"{key}_synth_lf_vs_recon_lf": value for key, value in synth_lf_vs_recon_lf.items()},
+        **{f"{key}_synth_hf_vs_recon_hf": value for key, value in synth_hf_vs_recon_hf.items()},
     })
 
 metrics_df = pd.DataFrame(all_metrics)

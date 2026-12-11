@@ -102,9 +102,12 @@ def pair_metrics(reference, candidate):
     }
 
 
-def resolve_model(folder, model_name, retrained=False):
+def resolve_model(folder, model_name, retrained=False, checkpoint=False):
     folder = Path(folder)
-    suffix = "_retrained_final.keras" if retrained else "_final.keras"
+    if checkpoint:
+        suffix = "_retrained_checkpoint.keras" if retrained else "_checkpoint.keras"
+    else:
+        suffix = "_retrained_final.keras" if retrained else "_final.keras"
     candidate = folder / f"{model_name}{suffix}"
     if candidate.is_file():
         return candidate
@@ -190,13 +193,19 @@ def parse_args():
     parser.add_argument("--model-name", default=DEFAULT_MODEL_NAME)
     parser.add_argument("--output", default="niv_results/evaluate-physics-hf")
     parser.add_argument("--base-only", action="store_true")
+    parser.add_argument("--checkpoint", action="store_true",
+                        help="Use *_checkpoint.keras files instead of *_final.keras files")
     parser.add_argument("--no-visualization", action="store_true")
     return parser
 
 
 def main():
     args = parse_args().parse_args()
-    base_model_path = resolve_model(args.model_dir, args.model_name)
+    base_model_path = resolve_model(
+        args.model_dir,
+        args.model_name,
+        checkpoint=args.checkpoint,
+    )
     retrained_model_path = None
     custom_objects = {
         "psnr": psnr,
@@ -207,7 +216,12 @@ def main():
     base_model = load_model(base_model_path, custom_objects=custom_objects, compile=False)
     retrained_model = None
     if not args.base_only:
-        retrained_model_path = resolve_model(args.model_dir, args.model_name, retrained=True)
+        retrained_model_path = resolve_model(
+            args.model_dir,
+            args.model_name,
+            retrained=True,
+            checkpoint=args.checkpoint,
+        )
         retrained_model = load_model(
             retrained_model_path,
             custom_objects=custom_objects,

@@ -7,6 +7,43 @@
 # Run:
 #   /home/ashar/Documents/lf-brain-tracking/.venv/bin/python \
 #   /home/ashar/Documents/lf-brain-tracking/src_simulated/test_scripts_DA/test_DA_t2w_da_cutart_lesion_tests.py
+#
+# Quick runnable commands (copy-paste):
+#
+# 1) Run default full lesion suite on default subjects:
+#   /home/ashar/Documents/lf-brain-tracking/.venv/bin/python \
+#   src_simulated/test_scripts_DA/test_DA_t2w_da_cutart_lesion_tests.py
+#
+# 2) Run one individual test only (example: Nipah-like multi-lesion stress):
+#   /home/ashar/Documents/lf-brain-tracking/.venv/bin/python \
+#   src_simulated/test_scripts_DA/test_DA_t2w_da_cutart_lesion_tests.py \
+#   --tests insert_multi_midbrain_lesions
+#
+# 3) Run one small perturbation test only:
+#   /home/ashar/Documents/lf-brain-tracking/.venv/bin/python \
+#   src_simulated/test_scripts_DA/test_DA_t2w_da_cutart_lesion_tests.py \
+#   --tests noise_patch
+#
+# 4) Run one cut-art test only:
+#   /home/ashar/Documents/lf-brain-tracking/.venv/bin/python \
+#   src_simulated/test_scripts_DA/test_DA_t2w_da_cutart_lesion_tests.py \
+#   --tests cut_art_center
+#
+# 5) Run awareness-style focused testing on selected subjects:
+#   /home/ashar/Documents/lf-brain-tracking/.venv/bin/python \
+#   src_simulated/test_scripts_DA/test_DA_t2w_da_cutart_lesion_tests.py \
+#   --subjects 26184,59081 --tests insert_small_hyper_lesion,delete_small_lesion_region
+#
+# 6) Run all discovered subjects:
+#   /home/ashar/Documents/lf-brain-tracking/.venv/bin/python \
+#   src_simulated/test_scripts_DA/test_DA_t2w_da_cutart_lesion_tests.py \
+#   --subjects all
+#
+# 7) Save to a dedicated output folder and disable popup display:
+#   /home/ashar/Documents/lf-brain-tracking/.venv/bin/python \
+#   src_simulated/test_scripts_DA/test_DA_t2w_da_cutart_lesion_tests.py \
+#   --tests bias_field --output-root niv_results/evaluate_lesion_test/paper_bias_only \
+#   --visualize false
 # ------------------------------------------------------------
 
 """

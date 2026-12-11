@@ -18,7 +18,6 @@ sys.path.insert(0, "./")
 sys.path.append("./data_read_code")
 
 from src_niv.metrics import psnr, ssim, mse, composite_loss
-from src_niv.prep_lf import register_to_hf
 from src_niv.utils import load_and_preprocess_hf, load_and_preprocess_lf
 
 
@@ -54,9 +53,12 @@ def fit_volume_shape(volume, target_shape=(32, 128, 128)):
     return result
 
 
-def resolve_model(folder, model_name, retrained=False):
+def resolve_model(folder, model_name, retrained=False, checkpoint=False):
     folder = Path(folder)
-    suffix = "_retrained_final.keras" if retrained else "_final.keras"
+    if checkpoint:
+        suffix = "_retrained_checkpoint.keras" if retrained else "_checkpoint.keras"
+    else:
+        suffix = "_retrained_final.keras" if retrained else "_final.keras"
     candidates = [
         folder / f"{model_name}{suffix}",
         folder / f"{model_name}_retrained_final.keras",
@@ -199,6 +201,9 @@ def parse_args():
     parser.add_argument("--model-dir", default=DEFAULT_MODEL_DIR)
     parser.add_argument("--model-name", default=DEFAULT_MODEL_NAME)
     parser.add_argument("--output", default="niv_results/evaluate-physics")
+    parser.add_argument("--checkpoint", action="store_true",
+                        help="Use *_checkpoint.keras files instead of *_final.keras files")
+    parser.add_argument("--base-only", action="store_true")
     parser.add_argument("--no-register", action="store_true")
     parser.add_argument("--no-visualization", action="store_true")
     return parser
@@ -206,8 +211,12 @@ def parse_args():
 
 def main():
     args = parse_args().parse_args()
-    base_model_path = resolve_model(args.model_dir, args.model_name)
-    retrained_model_path = resolve_model(args.model_dir, args.model_name, retrained=True)
+    base_model_path = resolve_model(
+        args.model_dir,
+        args.model_name,
+        checkpoint=args.checkpoint,
+    )
+    retrained_model_path = None
     custom_objects = {
         "psnr": psnr,
         "ssim": ssim,
@@ -215,7 +224,19 @@ def main():
         "composite_loss": composite_loss,
     }
     base_model = load_model(base_model_path, custom_objects=custom_objects, compile=False)
-    retrained_model = load_model(retrained_model_path, custom_objects=custom_objects, compile=False)
+    retrained_model = None
+    if not args.base_only:
+        retrained_model_path = resolve_model(
+            args.model_dir,
+            args.model_name,
+            retrained=True,
+            checkpoint=args.checkpoint,
+        )
+        retrained_model = load_model(
+            retrained_model_path,
+            custom_objects=custom_objects,
+            compile=False,
+        )
 
     output_root = Path(args.output)
     output_root.mkdir(parents=True, exist_ok=True)
@@ -232,12 +253,14 @@ def main():
                     load_and_preprocess_hf(subject, day_idx=day, visualize=False)
                 )
                 if not args.no_register:
+                    from src_niv.prep_lf import register_to_hf
                     lf = normalize_unit_range(register_to_hf(lf, hf))
 
                 lf = fit_volume_shape(lf)
                 hf = fit_volume_shape(hf)
                 synthetic = predict_sliding_volume(base_model, lf)
-                synthetic = predict_sliding_volume(retrained_model, synthetic)
+                if retrained_model is not None:
+                    synthetic = predict_sliding_volume(retrained_model, synthetic)
                 metrics = merge_metrics(lf, hf, synthetic)
 
                 row = {"subject": subject, "day": day}
