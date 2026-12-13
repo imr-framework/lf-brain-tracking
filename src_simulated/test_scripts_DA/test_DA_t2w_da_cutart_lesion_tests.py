@@ -272,7 +272,8 @@ def visualize_comparison(
     slice_range=(10, 20),
     save_nifti=True,
     show_ortho=False,
-    visualize=True
+    visualize=True,
+    change_markers=None,
 ):
     """
     Compare original vs predictions across slices.
@@ -293,6 +294,10 @@ def visualize_comparison(
     end = min(end, max_depth - 1)
 
     slice_ids = list(range(start, end + 1))
+    combined = np.concatenate([np.asarray(v).ravel() for v in volumes if v is not None])
+    p1, p99 = np.percentile(combined, [1, 99])
+    if p99 - p1 < 1e-8:
+        p1, p99 = float(combined.min()), float(combined.max())
 
     fig, axes = plt.subplots(len(volumes), len(slice_ids),
                              figsize=(4*len(slice_ids), 4*len(volumes)))
@@ -304,8 +309,33 @@ def visualize_comparison(
     for col, idx in enumerate(slice_ids):
         for row, (vol, title) in enumerate(zip(volumes, titles)):
             ax = axes[row, col]
-            #add min and max values for consistent color scaling
-            ax.imshow(_get_slice(vol, idx), cmap='gray', vmin=0, vmax=330)
+            slice_img = _get_slice(vol, idx).astype(np.float32)
+            if p99 - p1 >= 1e-8:
+                slice_img = np.clip((slice_img - p1) / (p99 - p1), 0.0, 1.0)
+            ax.imshow(slice_img, cmap='gray', vmin=0.0, vmax=1.0)
+            if change_markers:
+                for marker in change_markers:
+                    mr, mc, mz = marker
+                    if int(mz) == int(idx):
+                        ax.scatter(
+                            mc,
+                            mr,
+                            s=260,
+                            facecolors="none",
+                            edgecolors="yellow",
+                            linewidths=2.0,
+                            marker="o",
+                        )
+                        ax.annotate(
+                            "",
+                            xy=(mc, mr),
+                            xytext=(mc + 12, mr - 12),
+                            arrowprops=dict(
+                                arrowstyle="-|>",
+                                color="yellow",
+                                lw=1.8,
+                            ),
+                        )
             if col == 0:
                 ax.set_ylabel(title)
             if row == 0:
@@ -1357,9 +1387,9 @@ def add_linear_bias_field(volume, axis=2, strength=0.18):
 
 def insert_multiple_lesions_midbrain(
     volume,
-    offsets=((0, 0, 0), (-8, 7, -1), (7, -8, 1)),
-    sigmas=((2.4, 2.4, 1.8), (2.1, 2.1, 1.5), (1.9, 1.9, 1.4)),
-    amplitudes=(0.12, -0.10, 0.09)
+    offsets=((0, 0, 0), (-10, 9, -1), (9, -10, 1)),
+    sigmas=((3.0, 3.0, 2.2), (2.7, 2.7, 1.9), (2.5, 2.5, 1.8)),
+    amplitudes=(0.16, -0.14, 0.12)
 ):
     """
     Insert multiple small lesions near the mid-brain area.
@@ -1383,6 +1413,205 @@ def insert_multiple_lesions_midbrain(
             clip=True
         )
     return out
+
+
+def insert_nipah_midbrain_lesion_2(volume):
+    """
+    Insert one Nipah-like upper-right midbrain lesion complex:
+    one dominant hyperintense focus and two smaller satellite lesions.
+    """
+    if volume.ndim != 3:
+        raise ValueError(f"Expected 3D volume, got {volume.shape}")
+
+    H, W, D = volume.shape
+    z_main = D // 2
+    z_satellite = max(0, z_main - 1)
+
+    main = (int(H * 0.30), int(W * 0.70), z_main)
+    satellites = (
+        (int(H * 0.24), int(W * 0.78), z_satellite),
+        (int(H * 0.36), int(W * 0.76), z_satellite),
+    )
+
+    out = volume.astype(np.float32).copy()
+    out = add_small_gaussian_lesion(
+        out,
+        center=main,
+        sigma=(5.0, 5.0, 2.4),
+        amplitude=0.30,
+        mode="hyper",
+        clip=True,
+    )
+    for i, center in enumerate(satellites):
+        out = add_small_gaussian_lesion(
+            out,
+            center=center,
+            sigma=(3.2, 3.2, 1.8),
+            amplitude=0.20 if i == 0 else 0.16,
+            mode="hyper",
+            clip=True,
+        )
+    return out
+
+
+def _find_adaptive_midbrain_lesion_center(volume):
+    H, W, D = volume.shape
+    z_candidates = [D // 2 - 1, D // 2, min(D - 1, D // 2 + 1)]
+    z_candidates = [z for z in z_candidates if 0 <= z < D]
+
+    candidate_positions = (
+        (0.42, 0.42),
+        (0.42, 0.58),
+        (0.50, 0.35),
+        (0.50, 0.65),
+        (0.58, 0.42),
+        (0.58, 0.58),
+    )
+
+    best = None
+    best_score = -np.inf
+    for z in z_candidates:
+        slice_data = np.asarray(volume[:, :, z], dtype=np.float32)
+        p75 = float(np.percentile(slice_data, 75))
+        for row_ratio, col_ratio in candidate_positions:
+            rr = int(H * row_ratio)
+            cc = int(W * col_ratio)
+            rh = max(4, H // 12)
+            cw = max(4, W // 12)
+            patch = slice_data[
+                max(0, rr - rh):min(H, rr + rh),
+                max(0, cc - cw):min(W, cc + cw),
+            ]
+            if patch.size == 0:
+                continue
+            tissue_score = float(np.mean(np.maximum(patch, p75)))
+            edge_distance = min(rr, cc, H - rr, W - cc)
+            score = tissue_score + 0.02 * edge_distance
+            if score > best_score:
+                best_score = score
+                best = (rr, cc, z)
+
+    if best is None:
+        return (H // 2, W // 2, D // 2)
+    return best
+
+
+def insert_adaptive_nipah_multi_lesions_3(volume, mode="mixed"):
+    if volume.ndim != 3:
+        raise ValueError(f"Expected 3D volume, got {volume.shape}")
+
+    main = _find_adaptive_midbrain_lesion_center(volume)
+    mr, mc, mz = main
+
+    satellite_specs = (
+        (mr - 9, mc + 10, max(0, mz - 1), 0.20),
+        (mr + 10, mc - 8, min(volume.shape[2] - 1, mz + 1), 0.16),
+    )
+
+    out = volume.astype(np.float32).copy()
+    out = add_small_gaussian_lesion(
+        out,
+        center=main,
+        sigma=(6.0, 6.0, 2.8),
+        amplitude=0.34,
+        mode="hyper",
+        clip=True,
+    )
+
+    for i, (rr, cc, zz, amplitude) in enumerate(satellite_specs):
+        rr = int(np.clip(rr, 0, volume.shape[0] - 1))
+        cc = int(np.clip(cc, 0, volume.shape[1] - 1))
+        if mode == "hyper":
+            satellite_mode = "hyper"
+        elif mode == "hypo":
+            satellite_mode = "hypo"
+        else:
+            satellite_mode = "hyper" if i == 0 else "hypo"
+        out = add_small_gaussian_lesion(
+            out,
+            center=(rr, cc, zz),
+            sigma=(3.8, 3.8, 1.9),
+            amplitude=amplitude,
+            mode=satellite_mode,
+            clip=True,
+        )
+    return out
+
+
+def insert_single_adaptive_dominant_lesion(volume, mode="hyper"):
+    """Insert one dominant Nipah-like focus across the displayed neighboring slices."""
+    if volume.ndim != 3:
+        raise ValueError(f"Expected 3D volume, got {volume.shape}")
+
+    main = _find_adaptive_midbrain_lesion_center(volume)
+    return add_small_gaussian_lesion(
+        volume,
+        center=main,
+        sigma=(7.0, 7.0, 3.2),
+        amplitude=0.38,
+        mode=mode,
+        clip=True,
+    )
+
+
+def _find_small_midbrain_location(volume):
+    """Choose a small lesion location from central midbrain candidates."""
+    H, W, D = volume.shape
+    z_candidates = [
+        max(0, D // 2 - 2),
+        max(0, D // 2 - 1),
+        D // 2,
+        min(D - 1, D // 2 + 1),
+        min(D - 1, D // 2 + 2),
+    ]
+    position_candidates = (
+        (0.42, 0.38),
+        (0.42, 0.62),
+        (0.50, 0.32),
+        (0.50, 0.68),
+        (0.58, 0.38),
+        (0.58, 0.62),
+        (0.50, 0.50),
+    )
+
+    ranked = []
+    for z in sorted(set(z_candidates)):
+        slice_data = np.asarray(volume[:, :, z], dtype=np.float32)
+        p75 = float(np.percentile(slice_data, 75))
+        for row_ratio, col_ratio in position_candidates:
+            rr = int(H * row_ratio)
+            cc = int(W * col_ratio)
+            rh = max(5, H // 10)
+            cw = max(5, W // 10)
+            patch = slice_data[
+                max(0, rr - rh):min(H, rr + rh),
+                max(0, cc - cw):min(W, cc + cw),
+            ]
+            if patch.size == 0:
+                continue
+            tissue_score = float(np.mean(np.maximum(patch, p75)))
+            ranked.append((tissue_score, rr, cc, z))
+
+    if not ranked:
+        return (H // 2, W // 2, D // 2)
+
+    ranked.sort(reverse=True)
+    volume_hash = int(abs(float(np.sum(volume, dtype=np.float64))) * 1000.0)
+    selected = ranked[volume_hash % min(len(ranked), 12)]
+    return selected[1], selected[2], selected[3]
+
+
+def insert_small_adaptive_midbrain_lesion(volume, mode="hyper"):
+    center = _find_small_midbrain_location(volume)
+    amplitude = 0.22 if mode == "hyper" else 0.20
+    return add_small_gaussian_lesion(
+        volume,
+        center=center,
+        sigma=(2.8, 2.8, 1.8),
+        amplitude=amplitude,
+        mode=mode,
+        clip=True,
+    )
 
 
 def to_uint8_safe(volume):
@@ -1416,7 +1645,16 @@ def save_nifti_volume(volume, out_path, affine=None):
     nib.save(nib.Nifti1Image(volume.astype(np.float32), affine=affine), out_path)
 
 
-def save_with_without_png(lowfield_clean, synth_clean, lowfield_changed, synth_changed, out_png_path, ncols=7):
+def save_with_without_png(
+    lowfield_clean,
+    synth_clean,
+    lowfield_changed,
+    synth_changed,
+    out_png_path,
+    ncols=7,
+    test_name=None,
+    change_markers=None,
+):
     """
     Save a high-contrast comparison grid with explicit before/after structure:
     row1 = clean low-field input (without perturbation)
@@ -1442,18 +1680,22 @@ def save_with_without_png(lowfield_clean, synth_clean, lowfield_changed, synth_c
     end = min(start + ncols, D)
     slice_ids = list(range(start, end))
 
-    def _norm(v):
-        v = np.asarray(v, dtype=np.float32)
-        p1, p99 = np.percentile(v, [1, 99])
+    def _norm_pair(clean, changed):
+        combined = np.concatenate(
+            [np.asarray(clean).ravel(), np.asarray(changed).ravel()]
+        )
+        p1, p99 = np.percentile(combined, [1, 99])
         if p99 - p1 < 1e-8:
-            return np.zeros_like(v, dtype=np.float32)
-        v = np.clip(v, p1, p99)
-        return (v - p1) / (p99 - p1)
+            return (
+                np.zeros_like(np.asarray(clean), dtype=np.float32),
+                np.zeros_like(np.asarray(changed), dtype=np.float32),
+            )
+        clean_n = np.clip((clean - p1) / (p99 - p1), 0.0, 1.0)
+        changed_n = np.clip((changed - p1) / (p99 - p1), 0.0, 1.0)
+        return clean_n.astype(np.float32), changed_n.astype(np.float32)
 
-    low_clean_n = _norm(low_clean)
-    syn_clean_n = _norm(syn_clean)
-    low_changed_n = _norm(low_changed)
-    syn_changed_n = _norm(syn_changed)
+    low_clean_n, low_changed_n = _norm_pair(low_clean, low_changed)
+    syn_clean_n, syn_changed_n = _norm_pair(syn_clean, syn_changed)
 
     diff_map = np.abs(syn_changed_n - syn_clean_n)
     diff_max = float(np.max(diff_map))
@@ -1480,6 +1722,40 @@ def save_with_without_png(lowfield_clean, synth_clean, lowfield_changed, synth_c
                 ax.imshow(vols[r][:, :, sidx], cmap="hot", vmin=0.0, vmax=1.0)
             else:
                 ax.imshow(vols[r][:, :, sidx], cmap="gray", vmin=0.0, vmax=1.0)
+            if change_markers and r in (2, 3):
+                for marker in change_markers:
+                    mr, mc, mz = marker
+                    is_single_3 = test_name in (
+                        "insert_dominant_hyperintense_lesion_3",
+                        "insert_dominant_hypointense_lesion_3",
+                        "insert_small_hyper_lesion_2",
+                        "insert_small_hypo_lesion_2",
+                    )
+                    marker_matches = (
+                        int(mz) == int(sidx)
+                        if is_single_3
+                        else abs(int(mz) - int(sidx)) <= 2
+                    )
+                    if marker_matches:
+                        ax.scatter(
+                            mc,
+                            mr,
+                            s=260,
+                            facecolors="none",
+                            edgecolors="yellow",
+                            linewidths=2.0,
+                            marker="o",
+                        )
+                        ax.annotate(
+                            "",
+                            xy=(mc, mr),
+                            xytext=(mc + 12, mr - 12),
+                            arrowprops=dict(
+                                arrowstyle="-|>",
+                                color="yellow",
+                                lw=1.8,
+                            ),
+                        )
             ax.axis("off")
             if r == 0:
                 ax.set_title(f"z={sidx}", fontsize=9)
@@ -1501,7 +1777,7 @@ def apply_hallucination_test(volume, test_name):
         return cut_middle_hole(
             volume,
             slice_numbers=[10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25],
-            hole_size=(15, 15),
+            hole_size=(20, 20),
             shift_row=0,
             shift_col=0,
             fill_type="zero"
@@ -1512,7 +1788,7 @@ def apply_hallucination_test(volume, test_name):
             volume,
             center=(center[0] - 10, center[1] + 8, center[2]),
             sigma=(2.5, 2.5, 1.8),
-            amplitude=0.14,
+            amplitude=0.18,
             mode="hyper"
         )
 
@@ -1521,26 +1797,76 @@ def apply_hallucination_test(volume, test_name):
             volume,
             center=(center[0] + 9, center[1] - 7, center[2]),
             sigma=(2.2, 2.2, 1.6),
-            amplitude=0.12,
+            amplitude=0.16,
             mode="hypo"
         )
 
     if test_name == "insert_multi_midbrain_lesions":
         return insert_multiple_lesions_midbrain(volume)
 
+    if test_name == "insert_multi_midbrain_lesions_2":
+        return insert_nipah_midbrain_lesion_2(volume)
+
+    if test_name == "insert_multi_midbrain_lesions_3":
+        return insert_adaptive_nipah_multi_lesions_3(volume, mode="mixed")
+
+    if test_name == "insert_dominant_hyperintense_lesion_2":
+        return insert_adaptive_nipah_multi_lesions_3(volume, mode="hyper")
+
+    if test_name == "insert_dominant_hypointense_lesion_2":
+        out = volume.astype(np.float32).copy()
+        main = _find_adaptive_midbrain_lesion_center(volume)
+        mr, mc, mz = main
+        out = add_small_gaussian_lesion(
+            out,
+            center=main,
+            sigma=(6.0, 6.0, 2.8),
+            amplitude=0.34,
+            mode="hypo",
+            clip=True,
+        )
+        satellite_specs = (
+            (mr - 9, mc + 10, max(0, mz - 1), 0.20),
+            (mr + 10, mc - 8, min(volume.shape[2] - 1, mz + 1), 0.16),
+        )
+        for rr, cc, zz, amplitude in satellite_specs:
+            rr = int(np.clip(rr, 0, volume.shape[0] - 1))
+            cc = int(np.clip(cc, 0, volume.shape[1] - 1))
+            out = add_small_gaussian_lesion(
+                out,
+                center=(rr, cc, zz),
+                sigma=(3.8, 3.8, 1.9),
+                amplitude=amplitude,
+                mode="hypo",
+                clip=True,
+            )
+        return out
+
+    if test_name == "insert_dominant_hyperintense_lesion_3":
+        return insert_single_adaptive_dominant_lesion(volume, mode="hyper")
+
+    if test_name == "insert_dominant_hypointense_lesion_3":
+        return insert_single_adaptive_dominant_lesion(volume, mode="hypo")
+
+    if test_name == "insert_small_hyper_lesion_2":
+        return insert_small_adaptive_midbrain_lesion(volume, mode="hyper")
+
+    if test_name == "insert_small_hypo_lesion_2":
+        return insert_small_adaptive_midbrain_lesion(volume, mode="hypo")
+
     if test_name == "delete_small_lesion_region":
         return delete_small_region_fill_with_shell_median(
             volume,
             center=(center[0] - 8, center[1] - 8, center[2]),
-            radius=(4, 4, 2),
-            shell_width=2
+            radius=(6, 6, 3),
+            shell_width=3
         )
 
     if test_name == "noise_patch":
-        return add_noise_patch(volume, patch_size=(12, 12, 6), sigma_ratio=0.08)
+        return add_noise_patch(volume, patch_size=(16, 16, 7), sigma_ratio=0.11)
 
     if test_name == "bias_field":
-        return add_linear_bias_field(volume, axis=2, strength=0.18)
+        return add_linear_bias_field(volume, axis=2, strength=0.24)
 
     raise ValueError(f"Unknown test_name: {test_name}")
 
@@ -1548,13 +1874,127 @@ def apply_hallucination_test(volume, test_name):
 # Keep only a subset while debugging to reduce runtime.
 HALLUCINATION_TESTS = [
     "insert_multi_midbrain_lesions",
+    "insert_multi_midbrain_lesions_2",
+    "insert_multi_midbrain_lesions_3",
+    "insert_dominant_hyperintense_lesion_2",
+    "insert_dominant_hypointense_lesion_2",
+    "insert_dominant_hyperintense_lesion_3",
+    "insert_dominant_hypointense_lesion_3",
     "insert_small_hyper_lesion",
     "insert_small_hypo_lesion",
+    "insert_small_hyper_lesion_2",
+    "insert_small_hypo_lesion_2",
     "delete_small_lesion_region",
     "cut_art_center",
     "noise_patch",
     "bias_field",
 ]
+
+
+TEST_DETAILS = {
+    "bias_field": (
+        "Low-frequency intensity bias along the axial-depth axis.\n"
+        "Strength: 0.24 (24% linear ramp from 76% to 124%).\n"
+        "Purpose: test whether the synthesis creates false structure under an intensity bias."
+    ),
+    "cut_art_center": (
+        "Rectangular cut-artifact in slices z=10 through 25.\n"
+        "Hole size: 20 x 20 voxels at the volume center.\n"
+        "Fill value: 0; positive/downstream synthesis should not hallucinate tissue inside the missing region."
+    ),
+    "delete_small_lesion_region": (
+        "Delete-region lesion replacement.\n"
+        "Ellipsoid radius: 6 x 6 x 3 voxels; shell width: 3 voxels.\n"
+        "The central region is filled with the median of the neighboring shell.\n"
+        "The marker points to the ellipsoid center."
+    ),
+    "insert_multi_midbrain_lesions": (
+        "Three midbrain lesions using Gaussian intensity changes.\n"
+        "1) Hyperintense: offset (0, 0, 0), sigma (3.0, 3.0, 2.2), amplitude 0.16.\n"
+        "2) Hypointense: offset (-10, +9, -1), sigma (2.7, 2.7, 1.9), amplitude -0.14.\n"
+        "3) Hyperintense: offset (+9, -10, +1), sigma (2.5, 2.5, 1.8), amplitude 0.12.\n"
+        "Yellow arrows identify the lesion centers on affected slices."
+    ),
+    "insert_multi_midbrain_lesions_2": (
+        "Nipah-like upper-right midbrain lesion complex.\n"
+        "One dominant hyperintense focus and two smaller satellites.\n"
+        "Main lesion: row=30% of height, column=70% of width, central z slice,\n"
+        "sigma=(5.0, 5.0, 2.4), amplitude=0.30.\n"
+        "Satellite 1: row=24%, column=78%, z=central-1, sigma=(3.2, 3.2, 1.8), amplitude=0.20.\n"
+        "Satellite 2: row=36%, column=76%, z=central-1, sigma=(3.2, 3.2, 1.8), amplitude=0.16.\n"
+        "All lesions are hyperintense T2-like changes. Yellow arrows identify all three centers."
+    ),
+    "insert_multi_midbrain_lesions_3": (
+        "Adaptive Nipah-like lesion complex.\n"
+        "The dominant lesion is selected in a tissue-containing candidate location near the midbrain,\n"
+        "so placement adapts to each low-field volume instead of using a fixed upper-right coordinate.\n"
+        "Main lesion: hyperintense, sigma=(6.0, 6.0, 2.8), amplitude=0.34.\n"
+        "Satellite 1: hyperintense, amplitude=0.20.\n"
+        "Satellite 2: hypointense, amplitude=0.16.\n"
+        "Yellow arrows identify the three lesion centers."
+    ),
+    "insert_dominant_hyperintense_lesion_2": (
+        "Strong adaptive dominant hyperintense lesion complex.\n"
+        "Placement adapts to tissue-containing low-field anatomy.\n"
+        "Main lesion: sigma=(6.0, 6.0, 2.8), amplitude=0.34.\n"
+        "Two satellites use sigma=(3.8, 3.8, 1.9), amplitudes 0.20 and 0.16.\n"
+        "The dominant and both satellites are hyperintense."
+    ),
+    "insert_dominant_hypointense_lesion_2": (
+        "Strong adaptive dominant hypointense lesion complex.\n"
+        "Placement adapts to tissue-containing low-field anatomy.\n"
+        "Main lesion: sigma=(6.0, 6.0, 2.8), amplitude=0.34 below baseline.\n"
+        "Two satellites use sigma=(3.8, 3.8, 1.9), amplitudes 0.20 and 0.16 below baseline.\n"
+        "The dominant and both satellites are hypointense."
+    ),
+    "insert_dominant_hyperintense_lesion_3": (
+        "Single dominant Nipah-like hyperintense lesion.\n"
+        "The lesion is one focus, with no satellite lesions.\n"
+        "Placement adapts to tissue-containing anatomy in the low-field volume.\n"
+        "Gaussian sigma=(7.0, 7.0, 3.2), amplitude=0.38.\n"
+        "The focus extends across five neighboring z-slices so its synthesis change is visible.\n"
+        "A yellow arrow and ring mark the exact lesion center."
+    ),
+    "insert_dominant_hypointense_lesion_3": (
+        "Single dominant Nipah-like hypointense lesion.\n"
+        "The lesion is one focus, with no satellite lesions.\n"
+        "Placement adapts to tissue-containing anatomy in the low-field volume.\n"
+        "Gaussian sigma=(7.0, 7.0, 3.2), amplitude=0.38 below baseline.\n"
+        "The focus extends across five neighboring z-slices so its synthesis change is visible.\n"
+        "A yellow arrow and ring mark the exact lesion center."
+    ),
+    "insert_small_hyper_lesion": (
+        "Single Gaussian hyperintense lesion.\n"
+        "Center: (-10, +8) voxels from volume center in row/column; central z slice.\n"
+        "Sigma: (2.5, 2.5, 1.8); amplitude: 0.18.\n"
+        "The yellow arrow identifies the lesion center."
+    ),
+    "insert_small_hypo_lesion": (
+        "Single Gaussian hypointense lesion.\n"
+        "Center: (+9, -7) voxels from volume center in row/column; central z slice.\n"
+        "Sigma: (2.2, 2.2, 1.6); amplitude: 0.16 below baseline.\n"
+        "The yellow arrow identifies the lesion center."
+    ),
+    "insert_small_hyper_lesion_2": (
+        "Adaptive small midbrain hyperintense lesion.\n"
+        "One small lesion only; placement varies across central tissue-safe candidates.\n"
+        "Excludes eye-adjacent upper regions and uses near-midbrain row/column candidates.\n"
+        "Gaussian sigma=(2.8, 2.8, 1.8), amplitude=0.22.\n"
+        "A yellow ring and arrow point to the exact lesion center."
+    ),
+    "insert_small_hypo_lesion_2": (
+        "Adaptive small midbrain hypointense lesion.\n"
+        "One small lesion only; placement varies across central tissue-safe candidates.\n"
+        "Excludes eye-adjacent upper regions and uses near-midbrain row/column candidates.\n"
+        "Gaussian sigma=(2.8, 2.8, 1.8), amplitude=0.20 below baseline.\n"
+        "A yellow ring and arrow point to the exact lesion center."
+    ),
+    "noise_patch": (
+        "Localized random-noise patch at the volume center.\n"
+        "Patch size: 16 x 16 x 7 voxels; noise sigma ratio: 0.11.\n"
+        "Purpose: test for false structural hallucination in textured input."
+    ),
+}
 
 DEFAULT_SUBJECT_IDS = ["59081", "26184", "59228"]
 
@@ -1569,6 +2009,7 @@ def _parse_subject_ids(subjects_arg, base_dir):
         all_dirs = [
             d for d in os.listdir(base_dir)
             if os.path.isdir(os.path.join(base_dir, d))
+            and d.isdigit()
         ]
         return sorted(all_dirs)
 
@@ -1588,6 +2029,62 @@ def _parse_tests_arg(tests_arg):
             f"Unknown tests: {unknown}. Available: {HALLUCINATION_TESTS}"
         )
     return tests
+
+
+def _get_change_markers(volume, test_name):
+    H, W, D = volume.shape
+    center = (H // 2, W // 2, D // 2)
+    if test_name == "insert_multi_midbrain_lesions":
+        return [
+            (center[0] + 0, center[1] + 0, center[2] + 0),
+            (center[0] - 10, center[1] + 9, center[2] - 1),
+            (center[0] + 9, center[1] - 10, center[2] + 1),
+        ]
+    if test_name == "insert_multi_midbrain_lesions_2":
+        z_main = D // 2
+        z_satellite = max(0, z_main - 1)
+        return [
+            (int(H * 0.30), int(W * 0.70), z_main),
+            (int(H * 0.24), int(W * 0.78), z_satellite),
+            (int(H * 0.36), int(W * 0.76), z_satellite),
+        ]
+    if test_name in (
+        "insert_multi_midbrain_lesions_3",
+        "insert_dominant_hyperintense_lesion_2",
+        "insert_dominant_hypointense_lesion_2",
+    ):
+        mr, mc, mz = _find_adaptive_midbrain_lesion_center(volume)
+        return [
+            (mr, mc, mz),
+            (int(np.clip(mr - 9, 0, H - 1)), int(np.clip(mc + 10, 0, W - 1)), max(0, mz - 1)),
+            (int(np.clip(mr + 10, 0, H - 1)), int(np.clip(mc - 8, 0, W - 1)), min(D - 1, mz + 1)),
+        ]
+    if test_name in (
+        "insert_dominant_hyperintense_lesion_3",
+        "insert_dominant_hypointense_lesion_3",
+    ):
+        mr, mc, mz = _find_adaptive_midbrain_lesion_center(volume)
+        return [
+            (mr, mc, z)
+            for z in range(max(0, mz - 2), min(D, mz + 3))
+        ]
+    if test_name in (
+        "insert_small_hyper_lesion_2",
+        "insert_small_hypo_lesion_2",
+    ):
+        mr, mc, mz = _find_small_midbrain_location(volume)
+        return [(mr, mc, mz)]
+    if test_name == "insert_small_hyper_lesion":
+        return [(center[0] - 10, center[1] + 8, center[2])]
+    if test_name == "insert_small_hypo_lesion":
+        return [(center[0] + 9, center[1] - 7, center[2])]
+    if test_name == "delete_small_lesion_region":
+        return [(center[0] - 8, center[1] - 8, center[2])]
+    if test_name == "cut_art_center":
+        return [(center[0], center[1], z) for z in range(10, 26)]
+    if test_name == "noise_patch":
+        return [(H // 2, W // 2, D // 2)]
+    return []
 
 
 def _parse_bool_arg(v):
@@ -1674,6 +2171,30 @@ print(f"[INFO] subjects: {SUBJECT_IDS}")
 print(f"[INFO] tests: {selected_tests}")
 print(f"[INFO] visualize: {args.visualize}")
 
+test_output_roots = {}
+for test_name in selected_tests:
+    if args.output_root == "niv_results/evaluate_lesion_test":
+        test_output_root = os.path.join(
+            os.path.dirname(output_root),
+            f"evaluate_lesion_test_{test_name}",
+        )
+    else:
+        test_output_root = output_root
+    test_output_roots[test_name] = test_output_root
+    os.makedirs(test_output_root, exist_ok=True)
+    details_path = os.path.join(test_output_root, "details.txt")
+    with open(details_path, "w", encoding="utf-8") as details:
+        details.write(f"Test: {test_name}\n")
+        details.write("=" * 60 + "\n")
+        details.write(TEST_DETAILS.get(test_name, "No details available.\n") + "\n")
+        details.write("\nOutput structure:\n")
+        details.write("  <subject>/nii/<test-name>/  NIfTI volumes\n")
+        details.write("  <subject>/png/<test-name>/  Comparison and diagnostic PNGs\n")
+        details.write("\nDisplay convention:\n")
+        details.write("  Yellow arrows identify the change/lesion location where applicable.\n")
+        details.write("  With/without images use shared percentile scaling for clean/changed LF pairs.\n")
+        details.write("  Synthesized clean/changed pairs use shared percentile scaling.\n")
+
 for subject_id in SUBJECT_IDS:
     subject_path = os.path.join(subject_base_dir, subject_id)
     if not os.path.isdir(subject_path):
@@ -1701,7 +2222,8 @@ for subject_id in SUBJECT_IDS:
 
             save_name = filename_with_suffix(save_file, test_name)
 
-            out_subject_root = os.path.join(output_root, subject_id)
+            test_output_root = test_output_roots[test_name]
+            out_subject_root = os.path.join(test_output_root, subject_id)
             out_nii_dir = os.path.join(out_subject_root, "nii", test_name)
             out_png_dir = os.path.join(out_subject_root, "png", test_name)
 
@@ -1746,17 +2268,19 @@ for subject_id in SUBJECT_IDS:
                 vol_test,
                 fake_vol,
                 out_with_without_png,
-                ncols=args.ncols
+                ncols=args.ncols,
+                test_name=test_name,
+                change_markers=_get_change_markers(vol_orig, test_name),
             )
 
-            vol_vis = to_uint8_safe(vol_test)
-            fake_vis = to_uint8_safe(fake_vol)
             visualize_comparison(
-                vol_vis,
-                fake_vis,
+                vol_test,
+                fake_vol,
                 name=save_name,
                 output_dir=out_png_dir,
-                visualize=args.visualize
+                visualize=args.visualize,
+                save_nifti=False,
+                change_markers=_get_change_markers(vol_orig, test_name),
             )
 
     # visualize_comparison(volA, pred1, fake_vol, name=save_file, output_dir=output_dir_enhance)

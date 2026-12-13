@@ -49,7 +49,7 @@ Quick runnable options:
     /home/ashar/Documents/lf-brain-tracking/.venv/bin/python \
     src_simulated/test_scripts_DA/test_DA_t2w_da_cutart_lesion_one_test_all005.py \
     --subjects all --test-name cut_art --lesion-size large \
-    --output-dir niv_results/evaluate_lesion_test/one_test_all_005t_cutart
+    --output-dir niv_results/evaluate_lesion_test_final
 
 7) Run without synthesis (only LF changed inputs + click maps):
     /home/ashar/Documents/lf-brain-tracking/.venv/bin/python \
@@ -124,7 +124,7 @@ from src_simulated.test_scripts_DA.interactive_click_lesion_interface import (
 
 
 DEFAULT_BASE_DIR = "niv_raw_data/Nipah_IRF_data/Low_field_data_DA"
-DEFAULT_OUTPUT_DIR = "niv_results/evaluate_lesion_test/one_test_all_005t"
+DEFAULT_OUTPUT_DIR = "niv_results/evaluate_lesion_test_final"
 DEFAULT_MODEL = "niv_results/outputs_src_cyclegan_context/cyclegan_lfmri20t1w_lfsimulated_context_500_v1/g_AtoB_000500.keras"
 DEFAULT_PARAMS_BASE = "niv_raw_data/Nipah_IRF_data/LFMRI_DATA_IRF_ALL_PARAMS_1"
 
@@ -346,13 +346,29 @@ def _save_nifti(vol: np.ndarray, affine: np.ndarray, out_path: str):
     nib.save(nib.Nifti1Image(vol.astype(np.float32), affine), out_path)
 
 
-def _save_points_preview(volume: np.ndarray, points, z_show: int, out_png: str, title: str):
+def _save_points_preview(
+    volume: np.ndarray,
+    points,
+    z_show: int,
+    out_png: str,
+    title: str,
+    display_low_percentile: float = 1.0,
+    display_high_percentile: float = 99.0,
+    display_gamma: float = 1.0,
+):
     os.makedirs(os.path.dirname(out_png), exist_ok=True)
     z = safe_int(z_show, 0, volume.shape[2] - 1)
-    img = normalize_for_display(volume[:, :, z])
+    img_slice = volume[:, :, z]
+    p_low, p_high = np.percentile(img_slice, [display_low_percentile, display_high_percentile])
+    if p_high - p_low > 1e-8:
+        img = np.clip((img_slice - p_low) / (p_high - p_low), 0.0, 1.0)
+    else:
+        img = np.zeros_like(img_slice, dtype=np.float32)
+    img = np.power(img, max(0.10, float(display_gamma)))
+    img = np.rint(img * 255.0).astype(np.float32)
 
     fig, ax = plt.subplots(figsize=(6, 6), dpi=220)
-    ax.imshow(img, cmap="gray", vmin=0.0, vmax=1.0)
+    ax.imshow(img, cmap="gray", vmin=0.0, vmax=255.0)
     for i, (r, c, zz) in enumerate(points, start=1):
         if zz == z:
             ax.plot(c, r, marker="x", color="cyan", markersize=7, markeredgewidth=1.8)
@@ -371,6 +387,9 @@ def _save_with_without_multislice(
     synth_changed: np.ndarray,
     out_png: str,
     ncols: int = 7,
+    display_low_percentile: float = 1.0,
+    display_high_percentile: float = 99.0,
+    display_gamma: float = 1.0,
 ):
     os.makedirs(os.path.dirname(out_png), exist_ok=True)
 
@@ -382,11 +401,11 @@ def _save_with_without_multislice(
     slice_ids = list(range(start, end))
 
     def _norm(v):
-        p1, p99 = np.percentile(v, [1, 99])
-        if p99 - p1 < 1e-8:
+        p_low, p_high = np.percentile(v, [display_low_percentile, display_high_percentile])
+        if p_high - p_low < 1e-8:
             return np.zeros_like(v, dtype=np.float32)
-        vv = np.clip(v, p1, p99)
-        return ((vv - p1) / (p99 - p1)).astype(np.float32)
+        vv = np.power(np.clip((v - p_low) / (p_high - p_low), 0.0, 1.0), max(0.10, float(display_gamma)))
+        return np.rint(vv * 255.0).astype(np.float32)
 
     a = _norm(low_clean)
     b = _norm(synth_clean)
@@ -395,7 +414,9 @@ def _save_with_without_multislice(
     diff = np.abs(dimg - b)
     mx = float(np.max(diff))
     if mx > 1e-8:
-        diff = diff / mx
+        diff = np.rint((diff / mx) * 255.0).astype(np.float32)
+    else:
+        diff = np.zeros_like(diff, dtype=np.float32)
 
     rows = [a, b, c, dimg, diff]
     row_titles = [
@@ -414,9 +435,9 @@ def _save_with_without_multislice(
         for cidx, sidx in enumerate(slice_ids):
             ax = axes[r, cidx]
             if r == 4:
-                ax.imshow(rows[r][:, :, sidx], cmap="hot", vmin=0.0, vmax=1.0)
+                ax.imshow(rows[r][:, :, sidx], cmap="hot", vmin=0.0, vmax=255.0)
             else:
-                ax.imshow(rows[r][:, :, sidx], cmap="gray", vmin=0.0, vmax=1.0)
+                ax.imshow(rows[r][:, :, sidx], cmap="gray", vmin=0.0, vmax=255.0)
             ax.axis("off")
             if r == 0:
                 ax.set_title(f"z={sidx}", fontsize=9)
@@ -457,6 +478,9 @@ def main():
         help="Apply each click across neighboring slices, e.g. -2,-1,0,1,2",
     )
     parser.add_argument("--ncols", type=int, default=7, help="Slices shown in paper-style with/without PNG")
+    parser.add_argument("--display-low-percentile", type=float, default=1.0, help="Low percentile for display contrast")
+    parser.add_argument("--display-high-percentile", type=float, default=99.0, help="High percentile for display contrast")
+    parser.add_argument("--display-gamma", type=float, default=1.0, help="Gamma correction; values above 1.0 darken, below 1.0 brighten")
     parser.add_argument("--max-files-per-subject", type=int, default=0, help="0 means all files")
     parser.add_argument("--skip-existing", type=parse_bool, default=True, help="Skip cases with existing final PNG")
     args = parser.parse_args()
@@ -532,7 +556,14 @@ def main():
 
             z_click = vol.shape[2] // 2 if args.slice_index < 0 else safe_int(args.slice_index, 0, vol.shape[2] - 1)
             print(f"[INFO] Click on slice z={z_click}. Press Enter when done.")
-            clicked_points = collect_click_points(vol, slice_idx=z_click, max_clicks=max(1, min(args.max_clicks, 8)))
+            clicked_points = collect_click_points(
+                vol,
+                slice_idx=z_click,
+                max_clicks=max(1, min(args.max_clicks, 8)),
+                display_low_percentile=args.display_low_percentile,
+                display_high_percentile=args.display_high_percentile,
+                display_gamma=args.display_gamma,
+            )
             if len(clicked_points) == 0:
                 print("[SKIP] No points selected for this volume")
                 continue
@@ -561,6 +592,9 @@ def main():
                 z_show=z_click,
                 out_png=os.path.join(out_png, f"{stem}_{args.test_name}_click_points.png"),
                 title=f"{subject_id} {args.test_name} click points",
+                display_low_percentile=args.display_low_percentile,
+                display_high_percentile=args.display_high_percentile,
+                display_gamma=args.display_gamma,
             )
 
             if synth_clean is not None and synth_changed is not None:
@@ -573,6 +607,9 @@ def main():
                     synth_changed=synth_changed,
                     out_png=final_png,
                     ncols=max(1, args.ncols),
+                    display_low_percentile=args.display_low_percentile,
+                    display_high_percentile=args.display_high_percentile,
+                    display_gamma=args.display_gamma,
                 )
 
                 mean_abs_diff = float(np.mean(np.abs(synth_changed - synth_clean)))

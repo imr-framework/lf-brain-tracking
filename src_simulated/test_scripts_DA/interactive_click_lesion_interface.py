@@ -125,29 +125,64 @@ def build_context_vector(
     return ctx[None, :]  # (1, 5)
 
 
-def normalize_for_display(img: np.ndarray) -> np.ndarray:
-    p1, p99 = np.percentile(img, [1, 99])
-    if p99 - p1 < 1e-8:
+def normalize_for_display(
+    img: np.ndarray,
+    low_percentile: float = 1.0,
+    high_percentile: float = 99.0,
+    gamma: float = 1.0,
+) -> np.ndarray:
+    """Convert an image to an 8-bit 0-255 display scale."""
+    img = np.asarray(img, dtype=np.float32)
+    finite = np.isfinite(img)
+    if not np.any(finite):
         return np.zeros_like(img, dtype=np.float32)
-    out = np.clip(img, p1, p99)
-    out = (out - p1) / (p99 - p1)
-    return out.astype(np.float32)
+
+    values = img[finite]
+    p_low, p_high = np.percentile(values, [low_percentile, high_percentile])
+    p_low = float(p_low)
+    p_high = float(p_high)
+
+    if p_high - p_low < 1e-8:
+        out = np.zeros_like(img, dtype=np.float32)
+    else:
+        out = np.clip((img - p_low) / (p_high - p_low), 0.0, 1.0)
+        out = np.power(out, max(0.10, float(gamma)))
+        out = np.rint(out * 255.0).astype(np.float32)
+
+    out[~finite] = 0.0
+    return out
 
 
 def safe_int(v, lo, hi):
     return int(max(lo, min(hi, v)))
 
 
-def collect_click_points(volume: np.ndarray, slice_idx: int, max_clicks: int = 4) -> List[Point3D]:
-    """Collect up to max_clicks on one displayed slice. Press Enter to finish early."""
+def collect_click_points(
+    volume: np.ndarray,
+    slice_idx: int,
+    max_clicks: int = 4,
+    display_low_percentile: float = 1.0,
+    display_high_percentile: float = 99.0,
+    display_gamma: float = 1.0,
+) -> List[Point3D]:
+    """Collect click points with contrast-controlled display normalization."""
     h, w, d = volume.shape
     slice_idx = safe_int(slice_idx, 0, d - 1)
 
-    img = normalize_for_display(volume[:, :, slice_idx])
+    low = max(0.0, min(display_low_percentile, 49.0))
+    high = max(low + 1.0, min(display_high_percentile, 100.0))
+
+    img = normalize_for_display(
+        volume[:, :, slice_idx],
+        low_percentile=low,
+        high_percentile=high,
+        gamma=display_gamma,
+    )
+
     clicks: List[Point3D] = []
 
     fig, ax = plt.subplots(figsize=(7, 7), dpi=140)
-    ax.imshow(img, cmap="gray", vmin=0.0, vmax=1.0)
+    ax.imshow(img, cmap="gray", vmin=0.0, vmax=255.0)
     ax.set_title(
         f"Click up to {max_clicks} points. Press Enter to finish.\n"
         f"Slice z={slice_idx}"
@@ -344,14 +379,16 @@ def save_comparison_png(original: np.ndarray, changed: np.ndarray, points: List[
     d = np.abs(c - o)
     dmax = float(np.max(d))
     if dmax > 1e-8:
-        d = d / dmax
+        d = np.rint((d / dmax) * 255.0).astype(np.float32)
+    else:
+        d = np.zeros_like(d, dtype=np.float32)
 
     fig, axes = plt.subplots(1, 3, figsize=(12, 4.2), dpi=180)
-    axes[0].imshow(o, cmap="gray", vmin=0, vmax=1)
+    axes[0].imshow(o, cmap="gray", vmin=0, vmax=255)
     axes[0].set_title("Original")
-    axes[1].imshow(c, cmap="gray", vmin=0, vmax=1)
+    axes[1].imshow(c, cmap="gray", vmin=0, vmax=255)
     axes[1].set_title("Changed")
-    axes[2].imshow(d, cmap="hot", vmin=0, vmax=1)
+    axes[2].imshow(d, cmap="hot", vmin=0, vmax=255)
     axes[2].set_title("Absolute Difference")
 
     for ax in axes:
@@ -432,9 +469,9 @@ def save_synthesis_png(
     for r in range(5):
         ax = axes[r]
         if r == 4:
-            ax.imshow(imgs[r], cmap="hot", vmin=0.0, vmax=1.0)
+            ax.imshow(imgs[r], cmap="hot", vmin=0.0, vmax=255.0)
         else:
-            ax.imshow(imgs[r], cmap="gray", vmin=0.0, vmax=1.0)
+            ax.imshow(imgs[r], cmap="gray", vmin=0.0, vmax=255.0)
 
         for i, (rr, cc, zz) in enumerate(points, start=1):
             if zz == z:
